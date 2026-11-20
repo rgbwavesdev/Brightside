@@ -139,3 +139,13 @@ Tests/run-model-tests.sh
 ```
 
 This runs the real `Sources/Model.swift` against fake displays (`Tests/ModelHarness/Fakes.swift`), so it never touches your monitors or the Apple display. It covers matching, Move Together, the auto-brightness check and a full Match by Eye pass.
+
+## License
+
+Copyright (C) 2026 Zach Burkhart
+
+Brightside is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+Brightside is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License in [LICENSE](LICENSE) for more details.
+
+In plain terms: you can use, study, change and share Brightside. If you distribute a modified version, or a program that includes its code, you must make that program's source available under the GPL too.
