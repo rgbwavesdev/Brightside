@@ -7,14 +7,31 @@ struct AppleLevel: Equatable {
     let linear: Double?
 }
 
-final class DDCChannel {}
+/// One connection to a monitor. A real one dies when the monitor drops out, and the monitor comes back on a new one.
+final class DDCChannel {
+    var dead = false
+    var level: Int?   // the monitor's own brightness; nil for one that takes levels but never reports them
+    init(level: Int? = nil) { self.level = level }
+}
 
 final class BacklightLink {
-    static var sent: [String: Int] = [:]
-    let label: String
-    init(channel: DDCChannel, label: String) { self.label = label }
-    func set(_ value: Int) { Self.sent[label] = value }
-    func read(_ completion: @escaping ((current: Int, max: Int)?) -> Void) { completion(nil) }
+    let channel: DDCChannel
+    private let onFailure: (() -> Void)?
+    init(channel: DDCChannel, label: String, onFailure: (() -> Void)? = nil) {
+        self.channel = channel
+        self.onFailure = onFailure
+    }
+    func set(_ value: Int) {
+        if channel.dead {
+            DispatchQueue.main.async { self.onFailure?() }
+        } else if channel.level != nil {
+            channel.level = value
+        }
+    }
+    func read(_ completion: @escaping ((current: Int, max: Int)?) -> Void) {
+        let level = channel.dead ? nil : channel.level
+        DispatchQueue.main.async { completion(level.map { ($0, 100) }) }
+    }
 }
 
 struct FoundDisplay {
@@ -33,7 +50,11 @@ struct FoundDisplay {
 
 enum Discovery {
     static var displays: [FoundDisplay] = []
-    static func scan() -> [FoundDisplay] { displays }
+    static var scans = 0
+    static func scan() -> [FoundDisplay] {
+        scans += 1
+        return displays
+    }
     static func detail(for display: FoundDisplay, among: [FoundDisplay]) -> String { display.connection ?? "" }
 }
 

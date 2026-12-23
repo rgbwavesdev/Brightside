@@ -73,6 +73,7 @@ With an Apple display connected, the panel shows a **Match** switch for it. Turn
   - The checksum follows the spec (`0x6E ^ 0x51 ^ …`). A reply is accepted only if it starts `6E 88 02`, echoes the requested code, and its checksum matches.
   - Each monitor has its own queue that holds only the newest value, so a fast drag never piles up writes.
 - **Finding each monitor's DDC channel.** CoreDisplay's `IODisplayLocation` gives each display's framebuffer path. The framebuffer is paired with the `DCPAVServiceProxy` that shares its `dispextN` name.
+- **Dropped connections.** Some monitors drop off for a second or so as the Mac wakes and come back on a new channel. If a monitor has no channel, stops answering or can't be sent a level, Brightside looks for it again over the next minute, and right away when you open the panel. A level that couldn't be sent goes out once the monitor is back. These steps are logged: `/usr/bin/log show --last 1h --predicate 'subsystem == "com.zachburkhart.Brightside"'`.
 - **Software dimming and the darker range** scale the display's gamma table, starting from its existing calibration. Displays turn the signal into light at about the 2.2 power, so the darker range's floor (a signal of 0.2) leaves about 3% of the light. While a slider is in the darker range, nothing goes over DDC; the backlight just stays at 0. Gamma is reapplied after wake and display changes and checked every 3 seconds, and macOS restores the tables when the app quits.
 - **Reading the Apple display.** The private DisplayServices framework, a thin client of `corebrightnessd`, gives its brightness slider (`DisplayServicesGetBrightness`) and the light that produces as a share of its maximum (`DisplayServicesGetLinearBrightness`). `DisplayServicesRegisterForBrightnessChangeNotifications` calls back within milliseconds of any change, and a check every 2 seconds catches one that goes missing.
 - **The match curve.**
@@ -144,7 +145,7 @@ Run the binary inside the app bundle: a copy elsewhere reads a different setting
 Tests/run-model-tests.sh
 ```
 
-This runs the real `Sources/Model.swift` against fake displays (`Tests/ModelHarness/Fakes.swift`), so it never touches your monitors or the Apple display. It covers matching, Move Together, the auto-brightness check and a full Match by Eye pass.
+This runs the real `Sources/Model.swift` against fake displays (`Tests/ModelHarness/Fakes.swift`), so it never touches your monitors or the Apple display. It covers matching, Move Together, the auto-brightness check, a full Match by Eye pass and dropped connections.
 
 ## License
 

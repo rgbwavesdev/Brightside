@@ -1,4 +1,5 @@
-// Runs the real Model.swift against fake displays and checks Move Together, the auto-brightness gate and Match by Eye.
+// Runs the real Model.swift against fake displays and checks Move Together, the auto-brightness gate, Match by Eye and
+// monitors that drop their connection.
 import CoreGraphics
 import Foundation
 
@@ -13,14 +14,14 @@ func check(_ ok: Bool, _ what: String) {
 func near(_ a: Double, _ b: Double, _ tolerance: Double = 0.0005) -> Bool { abs(a - b) < tolerance }
 func f(_ x: Double) -> String { String(format: "%.4f", x) }
 
-let channel = DDCChannel()
-func lg(_ id: CGDirectDisplayID, _ key: String, _ connection: String, x: CGFloat) -> FoundDisplay {
+func lg(_ id: CGDirectDisplayID, _ key: String, _ connection: String, x: CGFloat, channel: DDCChannel? = DDCChannel()) -> FoundDisplay {
     FoundDisplay(id: id, key: key, name: "LG HDR 4K", isApple: false, isBuiltin: false, mirrors: 0,
                  bounds: CGRect(x: x, y: 0, width: 100, height: 100), rotation: 90, connection: connection, channel: channel)
 }
+let xdrDisplay = FoundDisplay(id: DisplayServices.appleID, key: "1552-1-1", name: "Pro Display XDR", isApple: true, isBuiltin: false,
+                              mirrors: 0, bounds: .zero, rotation: 0, connection: nil, channel: nil)
 Discovery.displays = [
-    FoundDisplay(id: DisplayServices.appleID, key: "1552-1-1", name: "Pro Display XDR", isApple: true, isBuiltin: false,
-                 mirrors: 0, bounds: .zero, rotation: 0, connection: nil, channel: nil),
+    xdrDisplay,
     lg(9_000_002, "test-dp", "DisplayPort", x: 100),
     lg(9_000_003, "test-hdmi", "HDMI", x: 200),
 ]
@@ -129,6 +130,65 @@ print("Forget puts a monitor back on the starting curve")
 xdr(0.625)
 a.forgetMatches()
 check(a.matchPoints.isEmpty && near(a.level, 0.475, 0.01), "a back to 0.475 at 10/16 (\(f(a.level)))")
+
+// Dropped connections, from here on with real waiting. One LG, matching on, at its night level.
+DisplayStore.lookDelays = [0.05, 0.05, 0.1, 0.1]
+/// Lets timers and answers run until `done`, or for the whole time.
+func wait(_ seconds: Double, until done: () -> Bool = { false }) {
+    let end = Date().addingTimeInterval(seconds)
+    while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+}
+func connectLG(_ channel: DDCChannel?) { Discovery.displays = [xdrDisplay, lg(9_000_004, "test-drop", "DisplayPort", x: 100, channel: channel)] }
+let night = DDCChannel(level: 0)
+connectLG(night)
+xdr(1.0 / 16)
+store.rescan()
+wait(0.3)
+let c = store.monitors[0]
+check(c.readable == true && night.level == 0, "setup: the LG answers and sits at backlight 0")
+
+print("A monitor whose line isn't there right after waking is found again, and catches up")
+night.dead = true
+connectLG(nil)
+store.rescan()   // the look that found no line on 2026-12-23
+xdr(1)           // the XDR is turned all the way up
+check(c.needsLine, "no line, and nothing sent")
+let day = DDCChannel(level: 0)
+connectLG(day)   // it's back, but nothing announces it
+wait(3) { day.level == 100 }
+check(day.level == 100 && !c.needsLine, "found without a display change, and sent to 100 (\(day.level ?? -1))")
+
+print("Opening the menu looks on the spot")
+connectLG(nil)
+store.rescan()
+wait(1)          // long enough for it to give up
+check(c.needsLine, "gave up looking")
+connectLG(day)
+store.refreshLevels()
+check(!c.needsLine, "has a line as the menu opens")
+
+print("A line that dies while dragging: the level goes out on the new one, and the slider doesn't jump back")
+store.setMatching(false)
+day.dead = true
+let evening = DDCChannel(level: 100)
+connectLG(evening)
+store.userSet(c, to: 0.65)
+wait(3) { evening.level == 50 }
+wait(0.2)
+check(evening.level == 50 && near(c.level, 0.65), "the monitor is at 50 and the slider at 0.65 (\(evening.level ?? -1), \(f(c.level)))")
+
+print("A monitor that never answers is left alone after a few looks")
+connectLG(DDCChannel())
+Discovery.displays[1] = lg(9_000_005, "test-silent", "HDMI", x: 100)
+Discovery.scans = 0
+store.rescan()
+wait(1)
+let looks = Discovery.scans
+check(looks == 1 + DisplayStore.lookDelays.count, "looked \(looks) times: once, plus \(DisplayStore.lookDelays.count) more")
+check(store.monitors[0].readable == false, "then it counts as one that doesn't report its level")
+store.refreshLevels()
+wait(0.4)
+check(Discovery.scans == looks, "and opening the menu doesn't start over")
 
 UserDefaults.standard.removePersistentDomain(forName: domain)
 print(failures == 0 ? "\nALL PASSED" : "\n\(failures) FAILED")

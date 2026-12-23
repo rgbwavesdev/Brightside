@@ -87,11 +87,14 @@ final class BacklightLink: @unchecked Sendable {
     let channel: DDCChannel
     private let queue: DispatchQueue
     private let lock = NSLock()
+    private let onFailure: () -> Void
     private var pending: Int?
     private var draining = false
 
-    init(channel: DDCChannel, label: String) {
+    /// `onFailure` runs on the main thread when a value couldn't be sent, which means the line is dead.
+    init(channel: DDCChannel, label: String, onFailure: @escaping () -> Void) {
         self.channel = channel
+        self.onFailure = onFailure
         queue = DispatchQueue(label: "Brightside.ddc.\(label)", qos: .userInitiated)
     }
 
@@ -126,7 +129,7 @@ final class BacklightLink: @unchecked Sendable {
             }
             pending = nil
             lock.unlock()
-            channel.write(VCP.brightness, value)
+            if !channel.write(VCP.brightness, value) { DispatchQueue.main.async { self.onFailure() } }
             usleep(20_000)   // DDC/CI asks hosts to leave ~50 ms between commands; the double send covers the rest
         }
     }

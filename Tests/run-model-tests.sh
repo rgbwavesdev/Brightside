@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Runs Sources/Model.swift against fake displays (Tests/ModelHarness/Fakes.swift): no DDC, no gamma, no DisplayServices,
-# so it never touches the real monitors. Checks Move Together, the auto-brightness gate and Match by Eye.
+# so it never touches the real monitors. Checks Move Together, the auto-brightness gate, Match by Eye and dropped connections.
 set -e
 cd "${0:A:h}/.."
 mkdir -p build

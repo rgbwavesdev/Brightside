@@ -1,6 +1,10 @@
 import AppKit
 import Observation
+import os
 import ServiceManagement
+
+/// To read these: /usr/bin/log show --last 1h --predicate 'subsystem == "com.zachburkhart.Brightside"'
+private let log = Logger(subsystem: "com.zachburkhart.Brightside", category: "displays")
 
 enum DimMethod: String {
     case backlight   // DDC/CI: the monitor's own brightness setting
@@ -49,6 +53,8 @@ final class Monitor: Identifiable {
     @ObservationIgnored private var maxValue = 100
     @ObservationIgnored private var lastSent: Int?
     @ObservationIgnored private var sends = 0
+    @ObservationIgnored private var missed = false   // a level couldn't be sent; it goes out once the line is back
+    @ObservationIgnored fileprivate var looks = 0    // extra looks for this monitor since it went silent
     @ObservationIgnored private var matchedLevel: AppleLevel?   // the Apple display's brightness while matching it
     @ObservationIgnored var isDragging = false
 
@@ -59,7 +65,6 @@ final class Monitor: Identifiable {
         displayID = display.id
         sortKey = Self.sortKey(display)
         hasChannel = display.channel != nil
-        link = display.channel.map { BacklightLink(channel: $0, label: display.key) }
         let defaults = UserDefaults.standard
         let saved = DimMethod(rawValue: defaults.string(forKey: "\(display.key).method") ?? "")
         method = saved ?? (display.channel != nil ? .backlight : .software)
@@ -70,6 +75,7 @@ final class Monitor: Identifiable {
         adjusted = defaults.bool(forKey: "\(display.key).adjusted")
         matchPoints = (defaults.array(forKey: "\(display.key).matches") ?? []).compactMap(MatchPoint.init(plist:))
         defaults.removeObject(forKey: "\(display.key).offset")   // one offset for every level, before matches (2026-10-27)
+        connect(display.channel)
     }
 
     func update(_ display: FoundDisplay, detail: String) {
@@ -78,10 +84,20 @@ final class Monitor: Identifiable {
         sortKey = Self.sortKey(display)
         name = display.name
         self.detail = detail
-        hasChannel = display.channel != nil
-        link = display.channel.map { BacklightLink(channel: $0, label: display.key) }
-        lastSent = nil
+        connect(display.channel)
     }
+
+    /// Takes a new line to the monitor, or none, and sends whatever the old one couldn't deliver.
+    private func connect(_ channel: DDCChannel?) {
+        hasChannel = channel != nil
+        lastSent = nil
+        link = channel.map { BacklightLink(channel: $0, label: key) { [weak self] in self?.sendFailed() } }
+        log.notice("Display \(self.displayID): \(channel == nil ? "no line found" : "line open", privacy: .public)")
+        if missed, method == .backlight { sendBacklight() }
+    }
+
+    /// Set over DDC, but there's no line to the monitor, or the newest level couldn't be sent.
+    var needsLine: Bool { method == .backlight && (link == nil || missed) }
 
     /// Slider position, 0...1. With dimming past the minimum, the backlight's 0...1 fills the top 70%.
     var level: Double {
@@ -245,11 +261,14 @@ final class Monitor: Identifiable {
         link.read { [weak self] result in
             guard let self else { return }
             guard let result else {
-                if readable == nil { readable = false }
+                // Its line may be dead, or it may still be waking up. One that stays silent doesn't report its level.
+                if readable != false, !DisplayStore.shared.lookAgain(for: self) { readable = false }
                 return
             }
             readable = true
+            looks = 0
             maxValue = max(result.max, 1)
+            if missed { return sendBacklight() }
             // Matching can send at any moment; a value sent after this read was queued is newer than what it found.
             guard sends == sendsBefore else { return }
             lastSent = result.current
@@ -267,9 +286,18 @@ final class Monitor: Identifiable {
     private func sendBacklight() {
         let value = Int((backlightLevel * Double(maxValue)).rounded())
         guard value != lastSent else { return }
-        lastSent = value
         sends += 1
-        link?.set(value)
+        missed = link == nil
+        guard let link else { return }
+        lastSent = value
+        link.set(value)
+    }
+
+    private func sendFailed() {
+        log.error("Display \(self.displayID): a level couldn't be sent")
+        missed = true
+        lastSent = nil
+        DisplayStore.shared.lookAgain(for: self)
     }
 
     /// Slider 0 still leaves a tenth of the signal, so a dimmed screen can't go fully black.
@@ -348,6 +376,9 @@ final class DisplayStore {
     /// Match by Eye was asked for while auto-brightness was on, so the panel explains how to turn it off.
     private(set) var matchByEyeWaitsForAutoBrightness = false
 
+    /// Waits before each extra look for a monitor that went silent, about a minute in all. The tests shorten them.
+    static var lookDelays: [TimeInterval] = [1, 2, 4, 8, 15, 30]
+
     @ObservationIgnored private var dragStart: [String: Double] = [:]   // each moving monitor's level when a drag began
     @ObservationIgnored private var rescanWork: DispatchWorkItem?
     @ObservationIgnored private var gammaTimer: Timer?
@@ -361,12 +392,12 @@ final class DisplayStore {
         rescan()
         CGDisplayRegisterReconfigurationCallback({ _, flags, _ in
             guard !flags.contains(.beginConfigurationFlag) else { return }
-            DispatchQueue.main.async { DisplayStore.shared.scheduleRescan(after: 1) }
+            DispatchQueue.main.async { DisplayStore.shared.displaysChanged(rescanAfter: 1) }
         }, nil)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                DisplayStore.shared.scheduleRescan(after: 2)
+                DisplayStore.shared.displaysChanged(rescanAfter: 2)
             }
         }
         gammaTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
@@ -374,11 +405,34 @@ final class DisplayStore {
         }
     }
 
-    func scheduleRescan(after delay: TimeInterval) {
+    private func displaysChanged(rescanAfter delay: TimeInterval) {
+        monitors.forEach { $0.looks = 0 }
+        scheduleRescan(after: delay)
+    }
+
+    private func scheduleRescan(after delay: TimeInterval) {
         rescanWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.rescan() }
+        let work = DispatchWorkItem { [weak self] in
+            self?.rescanWork = nil
+            self?.rescan()
+        }
         rescanWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    /// Looks for the displays again because this monitor has no line or doesn't answer. Nothing announces a line that
+    /// comes up late, so without this the monitor would stay stuck until the next display change. False once it has
+    /// given up, which it does because some monitors have no DDC at all; a display change or waking starts over.
+    @discardableResult
+    fileprivate func lookAgain(for monitor: Monitor) -> Bool {
+        guard running else { return false }            // command-line runs look once
+        guard rescanWork == nil else { return true }   // another look is already coming
+        guard monitor.looks < Self.lookDelays.count else { return false }
+        let delay = Self.lookDelays[monitor.looks]
+        monitor.looks += 1
+        log.notice("Display \(monitor.displayID): looking again in \(delay) s")
+        scheduleRescan(after: delay)
+        return true
     }
 
     func rescan(applyDimming: Bool = true) {
@@ -397,6 +451,7 @@ final class DisplayStore {
         for monitor in monitors {
             if applyDimming { monitor.applyGamma() }
             monitor.refresh(force: true)
+            if monitor.needsLine { lookAgain(for: monitor) }
         }
         let apple = found.filter { !$0.needsUs && DisplayServices.brightness($0.id) != nil }
         matchSource = (apple.first { CGDisplayIsMain($0.id) != 0 } ?? apple.first).map { MatchSource(id: $0.id, name: $0.name) }
@@ -405,9 +460,9 @@ final class DisplayStore {
         updateMatching()
     }
 
-    /// Called when the menu opens.
+    /// Called when the menu opens. A monitor that needs a line gets one on the spot.
     func refreshLevels() {
-        monitors.forEach { $0.refresh() }
+        if monitors.contains(where: \.needsLine) { rescan() } else { monitors.forEach { $0.refresh() } }
         updateAutoBrightness()
     }
 

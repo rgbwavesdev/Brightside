@@ -113,6 +113,7 @@ private final class RegistryScan {
         guard IORegistryEntryCreateIterator(root, kIOServicePlane, IOOptionBits(kIORegistryIterateRecursively), &iterator)
                 == KERN_SUCCESS else { return }
         defer { IOObjectRelease(iterator) }
+        let live = Self.liveAVServices()
         var lastFramebuffer: String?
         while case let entry = IOIteratorNext(iterator), entry != 0 {
             var keep = false
@@ -122,7 +123,7 @@ private final class RegistryScan {
                 framebuffers.append(framebuffer)
                 lastFramebuffer = framebuffer.path
             case "DCPAVServiceProxy":
-                guard Self.property(entry, "Location") as? String == "External" else { break }
+                guard live.contains(Self.id(of: entry)), Self.property(entry, "Location") as? String == "External" else { break }
                 if let token = Self.token(in: Self.path(of: entry)), avByToken[token] == nil {
                     avByToken[token] = entry
                     keep = true
@@ -156,6 +157,22 @@ private final class RegistryScan {
         return avAfterFramebuffer[framebuffer.path]
     }
 
+    /// The AV services that are still connected. A walk can also turn up one that has dropped but that a program still
+    /// holds a line to, and after a monitor drops out, that program is Brightside. Picking it gives no line, which is
+    /// probably how the LG on DisplayPort lost its line after waking on 2026-12-23.
+    private static func liveAVServices() -> Set<UInt64> {
+        var iterator = io_iterator_t()
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceNameMatching("DCPAVServiceProxy"), &iterator)
+                == KERN_SUCCESS else { return [] }
+        defer { IOObjectRelease(iterator) }
+        var live: Set<UInt64> = []
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            live.insert(id(of: service))
+            IOObjectRelease(service)
+        }
+        return live
+    }
+
     private static func framebuffer(_ entry: io_registry_entry_t) -> Framebuffer {
         let path = path(of: entry)
         let attributes = (property(entry, "DisplayAttributes") as? NSDictionary)?["ProductAttributes"] as? NSDictionary
@@ -175,6 +192,12 @@ private final class RegistryScan {
 
     private static func token(in path: String) -> String? {
         path.range(of: #"disp(ext)?[0-9]+"#, options: .regularExpression).map { String(path[$0]) }
+    }
+
+    private static func id(of entry: io_registry_entry_t) -> UInt64 {
+        var id: UInt64 = 0
+        IORegistryEntryGetRegistryEntryID(entry, &id)
+        return id
     }
 
     private static func name(of entry: io_registry_entry_t) -> String {
