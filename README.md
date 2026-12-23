@@ -19,10 +19,16 @@ macOS dims Apple displays with the brightness keys and Control Center, but most 
 ## Requirements
 
 - A Mac with Apple silicon, on macOS 14 or later. It was built and tested on macOS 27.
-- The Xcode Command Line Tools (`xcode-select --install`). Xcode itself isn't needed.
+- To build it yourself: the Xcode Command Line Tools (`xcode-select --install`). Xcode itself isn't needed.
 - Monitors with DDC/CI turned on. Most ship with it on; some have a setting for it in their own menu. A monitor without it can still use software dimming.
 
 ## Install
+
+Download the disk image from the [latest release](https://github.com/rgbwavesdev/Brightside/releases/latest), open it and drag Brightside to Applications. It's signed and notarized, so macOS just asks you to confirm the first time you open it. Then a sun appears in the menu bar.
+
+To start it with your Mac, tick **Open at login** at the bottom of its panel.
+
+### Building it yourself
 
 ```
 git clone https://github.com/rgbwavesdev/Brightside.git
@@ -30,15 +36,15 @@ cd Brightside
 ./build.sh
 ```
 
-`build.sh` compiles the app with `swiftc`, signs it ad hoc and installs it to `~/Applications/Brightside.app`. Open it from there and a sun appears in the menu bar. Because you built it on your own Mac, Gatekeeper doesn't block it.
+`build.sh` compiles the app with `swiftc`, signs it and installs it to `~/Applications/Brightside.app`. With a Developer ID certificate in your keychain it signs with that and the hardened runtime; otherwise it signs ad hoc. Because you built it on your own Mac, Gatekeeper doesn't block it either way.
 
-To start it with your Mac, tick **Open at login** at the bottom of its panel.
+`./build.sh --package` makes a disk image in `dist/` for sharing instead. With a Developer ID certificate and a notarytool profile (the top of `build.sh` shows how to save one), the app and the image are notarized and stapled, so other Macs open them without blocking them.
 
 ## Using it
 
 ### Sliders
 
-- Click the **sun** in the menu bar. Each non-Apple monitor gets a slider: click anywhere on it or drag. Each one is labeled with its position and connection ("Portrait · right of Pro Display XDR · DisplayPort"), which tells two identical monitors apart.
+- Click the **sun** in the menu bar. Each non-Apple monitor gets a slider: click anywhere on it or drag. Each one is labeled with its position and connection ("Portrait · right of Pro Display XDR · DisplayPort"), which tells two identical monitors apart. Apple displays are left to macOS, and so is the virtual display Screen Sharing uses.
 - The top 70% of a slider is the monitor's backlight, 0 to 100. A small tick marks where the backlight bottoms out. Below the tick, the backlight stays at 0 and Brightside darkens the picture instead, and the sun turns into a moon. The darker range comes back by itself after sleep, display changes and relaunching.
 - With two or more monitors, **Move both sliders together** makes one slider move them all by the same amount, like linked faders. Monitors at the same place stay together; ones you've set apart keep their difference. If a drag pushes one against 0 or 100, it comes back when you drag back.
 - The **⋯** menu on each monitor chooses how it's dimmed:

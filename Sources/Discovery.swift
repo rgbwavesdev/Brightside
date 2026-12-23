@@ -6,7 +6,7 @@ struct FoundDisplay {
     let id: CGDirectDisplayID
     let key: String              // vendor-model-serial, stable across reconnects and reboots
     let name: String
-    let isApple: Bool            // Apple displays already have system brightness control
+    let isApple: Bool            // left to macOS: real ones have system brightness control, virtual ones have no light
     let isBuiltin: Bool
     let mirrors: CGDirectDisplayID
     let bounds: CGRect
@@ -18,7 +18,9 @@ struct FoundDisplay {
 }
 
 enum Discovery {
-    static let appleVendor: UInt32 = 0x610
+    /// Apple's displays, and 'aapl', the virtual display Screen Sharing gives a remote Mac. Dimming that one would only
+    /// darken the picture on whichever computer is watching.
+    static let appleVendors: Set<UInt32> = [0x610, 0x6161_706C]
 
     private typealias InfoFn = @convention(c) (CGDirectDisplayID) -> Unmanaged<CFDictionary>?
     private static let coreDisplayInfo: InfoFn? = {
@@ -37,7 +39,7 @@ enum Discovery {
                                                    vendor: vendor, model: model, serial: serial)
             let names = info?["DisplayProductName"] as? [String: String]
             let name = names?["en_US"] ?? names?.values.first ?? framebuffer?.name ?? screenName(id) ?? "Display \(id)"
-            let isApple = vendor == appleVendor
+            let isApple = appleVendors.contains(vendor)
             let isBuiltin = CGDisplayIsBuiltin(id) != 0
             var channel: DDCChannel?
             if !isApple, !isBuiltin, let framebuffer, let service = registry.avService(for: framebuffer) {

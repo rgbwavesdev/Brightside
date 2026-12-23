@@ -24,7 +24,7 @@ enum CLI {
         for (index, display) in found.enumerated() {
             var line = "\(index + 1). \(display.name) [\(display.key)] \(Discovery.detail(for: display, among: found))"
             if display.isApple {
-                line += " — Apple display, macOS controls its brightness"
+                line += " — Apple display, left to macOS"
                 if let level = DisplayServices.level(display.id) {
                     line += " (now \(Int((level.slider * 100).rounded()))%"
                     if let linear = level.linear { line += ", giving \(String(format: "%.1f", linear * 100))% of its light" }
